@@ -28,7 +28,7 @@ binary byte positions.
 - **This file** — project state, the open gap list, workflows.
 - Root `HANDOVER.md` (git root) — retired; pointer only. Its content was either
   superseded by `docs/protocol/` or ported there (undecoded-packet appendices).
-- **Captures + tooling** — `/home/zorgin/rethink-captures/` (raw ndjson, decoded
+- **Captures + tooling** — `/home/zorgin/project/rethink/captures/` (raw ndjson, decoded
   logs, and the `.mjs` capture/monitor scripts; `monitor-validation-cycle.mjs`
   is the re-runnable cycle validator, `capture-cycle.mjs` the passive
   dual-machine recorder).
@@ -122,7 +122,7 @@ live-validated except where noted:
   and 0 at Off — no HA templates needed.
 - **Capture retention (1.0.72)**: capture ndjson older than 14 days is
   deleted at startup, so `capture_raw` can stay on permanently. The ad-hoc
-  capture scripts in `~/rethink-captures/` are superseded by this option
+  capture scripts in `~/project/rethink/captures/` are superseded by this option
   (keep the directory for its historical captures + monitor tooling).
 - **Live validation pending** for the 1.0.70–72 features: progress/summary
   sensors validate at the next wash+dry; the availability watchdog at the
