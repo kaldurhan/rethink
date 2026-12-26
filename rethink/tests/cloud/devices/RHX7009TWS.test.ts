@@ -659,4 +659,58 @@ describe(MODEL_ID, () => {
         assert.equal(ha.devices[DEVICE_ID].properties.stage, 'Done')
         assert.equal(ha.devices[DEVICE_ID].properties.last_cycle_energy, 1853)
     })
+
+    // ── Status request (F0 ED) ────────────────────────────────────────────────
+    const STATUS_REQUEST_PACKET = 'aa12f0ed1121010000001804111200005ebb'
+    const KEEPALIVE_ACTIVE = buf('aa0730e90a81bb')
+    const requests = (thinq: MockThinq2Device) =>
+        thinq.outbox.filter((b) => b.toString('hex') === STATUS_REQUEST_PACKET).length
+
+    test('start() sends the status request LG sends this dryer on connect', () => {
+        const { thinq, dev } = makeDevice()
+        dev.start()
+        assert.equal(requests(thinq), 1)
+    })
+
+    test('active session without a full status frame asks again, once per interval', () => {
+        const { thinq, dev } = makeDevice()
+        const t0 = Date.now()
+        dev.checkStatusStall(t0)
+        dev.checkStatusStall(t0 + 89_000)
+        assert.equal(requests(thinq), 0)
+        dev.checkStatusStall(t0 + 91_000)
+        assert.equal(requests(thinq), 1)
+        dev.checkStatusStall(t0 + 200_000)
+        assert.equal(requests(thinq), 1)
+        dev.checkStatusStall(t0 + 91_000 + 5 * 60_000)
+        assert.equal(requests(thinq), 2)
+    })
+
+    test('a full status frame keeps the dryer from being asked', () => {
+        const { thinq, dev } = makeDevice()
+        const t0 = Date.now()
+        dev.checkStatusStall(t0 - 600_000)
+        thinq.emit('data', DRYING_TR29)
+        dev.checkStatusStall(Date.now() + 60_000)
+        assert.equal(requests(thinq), 0)
+        dev.checkStatusStall(Date.now() + 95_000)
+        assert.equal(requests(thinq), 1)
+    })
+
+    test('a short DisplayOn frame does not count as status', () => {
+        const { thinq, dev } = makeDevice()
+        const t0 = Date.now()
+        dev.checkStatusStall(t0 - 100_000)
+        thinq.emit('data', DISPLAY_ON_IDLE)
+        thinq.emit('data', KEEPALIVE_ACTIVE)
+        assert.equal(requests(thinq), 1)
+    })
+
+    test('an asleep dryer is never asked, and waking restarts the wait', () => {
+        const { thinq, dev } = makeDevice()
+        dev.checkStatusStall(Date.now() - 600_000)
+        thinq.emit('data', KEEPALIVE_ASLEEP)
+        thinq.emit('data', KEEPALIVE_ACTIVE)
+        assert.equal(requests(thinq), 0)
+    })
 })

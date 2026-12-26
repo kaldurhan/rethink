@@ -95,6 +95,36 @@ export default class Device extends AABBDevice {
     // seconds, so without this gate an unknown tuple floods the add-on log.
     private loggedUnknownTuple = -1
 
+    // Status request (F0 ED): the packet LG's cloud sends this dryer after
+    // every connect, byte for byte (seen 2026-12-26). Other drivers send
+    // their own on start(); this one relied on the cloud bridge alone, so
+    // without the bridge the dryer was never asked for its status.
+    static readonly STATUS_REQUEST = Buffer.from('F0ED112101000000180411120000', 'hex')
+    // A dryer with an active session (keepalive 0xe9) sends the full
+    // 120-byte status about once a minute. If none has come for this long
+    // while the session is active, ask again — at most once per interval.
+    static readonly STATUS_STALL_MS = 90_000
+    static readonly STATUS_REASK_MS = 5 * 60_000
+    private lastFullStatusAt = 0
+    private lastStatusRequestAt = 0
+    private sessionActiveSince: number | null = null
+
+    private requestStatus(now: number, why: string) {
+        this.lastStatusRequestAt = now
+        log('status', `${this.id}: status request sent (${why})`)
+        this.send(Device.STATUS_REQUEST)
+    }
+
+    // Called on every session-active keepalive. Exposed (with injectable
+    // clock) for tests.
+    checkStatusStall(now = Date.now()) {
+        if (this.sessionActiveSince === null) this.sessionActiveSince = now
+        const quietSince = Math.max(this.lastFullStatusAt, this.sessionActiveSince)
+        if (now - quietSince < Device.STATUS_STALL_MS) return
+        if (now - this.lastStatusRequestAt < Device.STATUS_REASK_MS) return
+        this.requestStatus(now, 'session active, no full status')
+    }
+
     constructor(HA: Connection, thinq: Thinq2Device, meta: Metadata) {
         super(HA, thinq)
         this.setConfig({
@@ -222,6 +252,7 @@ export default class Device extends AABBDevice {
 
     start() {
         this.publishProperty('stage', this.stageFsm!.stage)
+        this.requestStatus(Date.now(), 'connect')
     }
 
     processAABB(inner: Buffer) {
@@ -232,6 +263,8 @@ export default class Device extends AABBDevice {
         // bit — see AABBDevice.trackKeepalive.
         if (inner.length === 3) {
             this.trackKeepalive(inner[1])
+            if (inner[1] === 0xe9) this.checkStatusStall()
+            else if (inner[1] === 0xe8) this.sessionActiveSince = null
             return
         }
 
@@ -240,6 +273,7 @@ export default class Device extends AABBDevice {
 
         const st = inner[10]
         const stateLabel = STATES[st]
+        if (inner[8] === 0x01 && inner.length >= 116) this.lastFullStatusAt = Date.now()
 
         // Unknown ST bytes are transient telemetry or init packets — skip rather
         // than publishing a garbage label and disrupting the HA sensor.
